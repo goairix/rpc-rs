@@ -2,7 +2,7 @@
 
 rpc-rs 为基于 tonic 的 Rust gRPC 服务提供注册、发现和负载均衡。服务端挂载从业务 proto 生成的服务，客户端用同一套强类型接口调用实例。部署时可以使用静态服务目录，也可以用 etcd 跟踪实例的上线和下线。支持 unary 和三种流式 RPC，错误使用标准 gRPC 状态码。
 
-[快速开始](#快速开始) · [接入指南](docs/integration.md) · [示例](examples/greeter/README.md) · [参与贡献](#参与贡献)
+[快速开始](#快速开始) · [集成到项目](#集成到项目) · [注册服务](#注册服务) · [发现并调用服务](#发现并调用服务) · [接入指南](docs/integration.md) · [示例](examples/greeter/README.md) · [参与贡献](#参与贡献)
 
 ## 特性
 
@@ -19,7 +19,7 @@ rpc-rs 为基于 tonic 的 Rust gRPC 服务提供注册、发现和负载均衡�
 cargo add rpc-rs --git https://github.com/goairix/rpc-rs.git
 ```
 
-etcd 和静态服务目录均为内置后端。应用在创建服务端或客户端时按配置选择，同一进程可以为不同服务使用不同后端。使用自己的 proto 时，生成客户端和服务端所需的依赖及 `build.rs` 配置见[接入指南](docs/integration.md)。
+etcd 和静态服务目录均为内置后端。应用在创建服务端或客户端时按配置选择，同一进程可以为不同服务使用不同后端。
 
 ## 快速开始
 
@@ -38,6 +38,107 @@ cargo run --locked -p greeter-example --bin client -- Ada
 ```
 
 客户端输出 `Hello, Ada! (Rust)`。在服务端终端按 Ctrl-C 即可优雅退出。[服务端源码](examples/greeter/rust/src/bin/server.rs) · [客户端源码](examples/greeter/rust/src/bin/client.rs) · [服务目录](examples/greeter/services.json)
+
+## 集成到项目
+
+下面以应用包 `greeter-app` 为例。假设已经按上面的安装命令添加 `rpc-rs`，并安装了 `protoc`。在应用目录添加生成业务代码所需的依赖。
+
+```sh
+cargo add tonic@0.14 tonic-prost@0.14 prost@0.14
+cargo add tokio@1 --features macros,rt-multi-thread,net,signal,time
+cargo add --build tonic-prost-build@0.14
+```
+
+将 [greeter.proto](examples/greeter/proto/greeter.proto) 保存到应用的 `proto/greeter.proto`。其中的 `package example.v1` 和 `service Greeter` 决定了默认注册名 `example.v1.Greeter`。在应用根目录创建 `build.rs`，让 Cargo 编译协议。
+
+```rust
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tonic_prost_build::compile_protos("proto/greeter.proto")?;
+    Ok(())
+}
+```
+
+在 `src/lib.rs` 导出生成代码，供服务端和客户端共用。
+
+```rust
+pub mod pb {
+    tonic::include_proto!("example.v1");
+}
+```
+
+### 注册服务
+
+下面使用 etcd 动态注册。先准备一个监听 `127.0.0.1:2379` 的 etcd v3 实例。将以下代码保存到 `src/bin/server.rs`。如果应用包名不同，请将 `greeter_app` 改成对应的 crate 名称。
+
+```rust
+use greeter_app::pb::{greeter_server::{Greeter, GreeterServer}, HelloReply, HelloRequest};
+use rpc_rs::{naming::etcd::{EtcdConfig, EtcdRegistry}, server::RpcServer};
+use std::sync::Arc;
+use tokio::net::TcpListener;
+use tonic::{Request, Response, Status};
+
+struct Greetings;
+
+#[tonic::async_trait]
+impl Greeter for Greetings {
+    async fn say_hello(&self, request: Request<HelloRequest>) -> Result<Response<HelloReply>, Status> {
+        let name = request.into_inner().name;
+        Ok(Response::new(HelloReply { greeting: format!("Hello, {name}!") }))
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let listener = TcpListener::bind("127.0.0.1:45051").await?;
+    let registry = Arc::new(EtcdRegistry::connect(EtcdConfig::default()).await?);
+    let server = RpcServer::default()
+        .add_service(GreeterServer::new(Greetings), Default::default())
+        .start(listener, Some(registry.clone()));
+
+    let result = server.until(async { let _ = tokio::signal::ctrl_c().await; }).await;
+    registry.close().await?;
+    result
+}
+```
+
+在第一个终端运行 `cargo run --bin server`。启动时，框架将 `example.v1.Greeter` 和监听地址注册到 etcd，并维护实例租约。按 Ctrl-C 后服务端撤销注册。跨机器部署时，请通过 `RegistrationOptions::address` 填写客户端可达的通告地址。
+
+### 发现并调用服务
+
+将以下代码保存到 `src/bin/client.rs`。客户端使用与服务端相同的 etcd 地址和 namespace，通过服务名创建 `Discovery`。`discovery.service()` 可直接传给生成的 `GreeterClient`。
+
+```rust
+use greeter_app::pb::{greeter_client::GreeterClient, HelloRequest};
+use rpc_rs::{discovery::Discovery, naming::etcd::EtcdConfig};
+use std::time::Duration;
+use tokio::time::{sleep, timeout};
+use tonic::Request;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let resolver = EtcdConfig::default();
+    let mut discovery = Discovery::connect(&resolver, "example.v1.Greeter", Default::default()).await?;
+    let mut client = GreeterClient::new(discovery.service());
+
+    let result = timeout(Duration::from_secs(5), async {
+        // 首次建连是异步的，给等待实例和完成本次调用设一个总时限。
+        while discovery.ready_count() == 0 {
+            sleep(Duration::from_millis(20)).await;
+        }
+        let mut request = Request::new(HelloRequest { name: "Ada".into() });
+        request.set_timeout(Duration::from_secs(2));
+        client.say_hello(request).await
+    }).await;
+
+    discovery.close().await;
+    println!("{}", result??.into_inner().greeting);
+    Ok(())
+}
+```
+
+在第二个终端运行 `cargo run --bin client`，预期输出 `Hello, Ada!`。在长期运行的应用中，应复用 `Discovery` 和生成的客户端，在应用退出时调用 `close().await`。
+
+使用静态目录时，服务端和客户端各自用 `StaticRegistry::from_file("services.json")?` 加载文件，分别传给 `RpcServer::start` 和 `Discovery::connect`。服务端校验配置中的服务名和通告地址，客户端继续用同一个 `GreeterClient` 调用业务方法。[静态目录配置](examples/greeter/services.json) · [运行时切换后端](examples/greeter/README.md#运行时选择发现后端)
 
 ## 参与贡献
 
