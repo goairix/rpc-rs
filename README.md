@@ -2,7 +2,7 @@
 
 rpc-rs 为基于 tonic 的 Rust gRPC 服务提供注册、发现和负载均衡。服务端挂载从业务 proto 生成的服务，客户端用同一套强类型接口调用实例。部署时可以使用静态服务目录，也可以用 etcd 跟踪实例的上线和下线。支持 unary 和三种流式 RPC，错误使用标准 gRPC 状态码。
 
-[快速开始](#快速开始) · [集成到项目](#集成到项目) · [注册服务](#注册服务) · [发现并调用服务](#发现并调用服务) · [接入指南](docs/integration.md) · [示例](examples/greeter/README.md) · [参与贡献](#参与贡献)
+[快速开始](#快速开始) · [集成到项目](#集成到项目) · [注册服务](#注册服务) · [发现并调用服务](#发现并调用服务) · [静态映射表示例](#静态映射表示例) · [接入指南](docs/integration.md) · [示例](examples/greeter/README.md) · [参与贡献](#参与贡献)
 
 ## 特性
 
@@ -138,7 +138,105 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 在第二个终端运行 `cargo run --bin client`，预期输出 `Hello, Ada!`。在长期运行的应用中，应复用 `Discovery` 和生成的客户端，在应用退出时调用 `close().await`。
 
-使用静态目录时，服务端和客户端各自用 `StaticRegistry::from_file("services.json")?` 加载文件，分别传给 `RpcServer::start` 和 `Discovery::connect`。服务端校验配置中的服务名和通告地址，客户端继续用同一个 `GreeterClient` 调用业务方法。[静态目录配置](examples/greeter/services.json) · [运行时切换后端](examples/greeter/README.md#运行时选择发现后端)
+### 静态映射表示例
+
+沿用上面 `greeter-app` 的依赖、proto、`build.rs` 和 `src/lib.rs`，即可用静态目录运行同一个 RPC。下面的两个程序只读取本地文件，无需启动 etcd。
+
+**1. 配置服务地址**
+
+在应用根目录创建 `services.json`。两端各读取一份相同的配置。`service_name` 对应 proto 的全限定服务名，同名服务可以有多条不同地址的记录。
+
+```json
+{
+  "instances": [
+    { "service_name": "example.v1.Greeter", "ip": "127.0.0.1", "port": 45052 }
+  ]
+}
+```
+
+**2. 服务端注册**
+
+将以下代码保存为 `src/bin/static_server.rs`。启动时，`RpcServer` 用服务名和通告地址向 `StaticRegistry` 注册。静态目录会校验文件中是否已有这条记录，匹配后才开始提供服务。文件由部署方维护，启动和停机都不会改写它。
+
+```rust
+use greeter_app::pb::{greeter_server::{Greeter, GreeterServer}, HelloReply, HelloRequest};
+use rpc_rs::{naming::static_registry::StaticRegistry, server::RpcServer};
+use std::sync::Arc;
+use tokio::net::TcpListener;
+use tonic::{Request, Response, Status};
+
+struct Greetings;
+
+#[tonic::async_trait]
+impl Greeter for Greetings {
+    async fn say_hello(
+        &self,
+        request: Request<HelloRequest>,
+    ) -> Result<Response<HelloReply>, Status> {
+        let name = request.into_inner().name;
+        Ok(Response::new(HelloReply { greeting: format!("Hello, {name}!") }))
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let directory = Arc::new(StaticRegistry::from_file("services.json")?);
+    let listener = TcpListener::bind("127.0.0.1:45052").await?;
+    let server = RpcServer::default()
+        .add_service(GreeterServer::new(Greetings), Default::default())
+        .start(listener, Some(directory));
+
+    server.until(async { let _ = tokio::signal::ctrl_c().await; }).await
+}
+```
+
+这里直接通告监听地址。跨机器部署时，文件的 `ip` 和 `port` 应填写客户端可达的地址。若服务监听 `0.0.0.0`，请在 `add_service` 的第二个参数中将 `RegistrationOptions::address` 设为与文件匹配的通告地址。
+
+**3. 客户端发现并调用**
+
+将以下代码保存为 `src/bin/static_client.rs`。客户端把目录和服务名交给 `Discovery`，由它选择已连接的实例。业务代码通过生成的 `GreeterClient` 调用 `say_hello`。
+
+```rust
+use greeter_app::pb::{greeter_client::GreeterClient, HelloRequest};
+use rpc_rs::{discovery::Discovery, naming::static_registry::StaticRegistry};
+use std::time::Duration;
+use tokio::time::{sleep, timeout};
+use tonic::Request;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let directory = StaticRegistry::from_file("services.json")?;
+    let mut discovery =
+        Discovery::connect(&directory, "example.v1.Greeter", Default::default()).await?;
+    let mut client = GreeterClient::new(discovery.service());
+
+    let result = timeout(Duration::from_secs(5), async {
+        // 目录加载后异步建连，等待首个实例就绪再发起调用。
+        while discovery.ready_count() == 0 {
+            sleep(Duration::from_millis(20)).await;
+        }
+        let mut request = Request::new(HelloRequest { name: "Ada".into() });
+        request.set_timeout(Duration::from_secs(2));
+        client.say_hello(request).await
+    }).await;
+
+    discovery.close().await;
+    println!("{}", result??.into_inner().greeting);
+    Ok(())
+}
+```
+
+在应用根目录打开两个终端，依次运行以下命令。
+
+```sh
+# 终端 1
+cargo run --bin static_server
+
+# 终端 2
+cargo run --bin static_client
+```
+
+客户端应输出 `Hello, Ada!`。在第一个终端按 Ctrl-C 可优雅停机。
 
 ## 参与贡献
 
