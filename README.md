@@ -296,7 +296,7 @@ RUST_LOG=rpc_governance=debug cargo run --bin static_server
 cargo run --bin static_client
 ```
 
-客户端输出 `Hello, Ada!` 后，服务端应出现一条 `rpc request completed` 日志，字段包括 `method="/example.v1.Greeter/SayHello"`、`status="OK"` 和 `duration_seconds`。成功调用记为 DEBUG，`with_business_codes` 中的错误记为 INFO，其余失败记为 ERROR。这个配置只调整日志级别，客户端仍会收到原始 gRPC 状态码。
+客户端输出 `Hello, Ada!` 后，服务端应出现一条 `rpc request completed` 日志，字段包括 `method="/example.v1.Greeter/SayHello"`、`status="OK"` 和 `duration_seconds`。成功调用记为 DEBUG，`with_business_codes` 中的错误记为 INFO，内置健康服务对可选的 `Health/Watch` 返回 `UNIMPLEMENTED` 时默认记为 DEBUG，其余失败记为 ERROR。这个配置只调整日志级别，客户端仍会收到原始 gRPC 状态码。
 
 等待周期导出，或在服务端按 Ctrl-C 触发最后一次导出。在终端输出中查找以下指标，并按业务方法区分健康检查等其他流量。
 

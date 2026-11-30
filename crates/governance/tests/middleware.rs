@@ -124,3 +124,54 @@ async fn observes_final_status_exactly_once_and_recovers_panics() {
         assert_eq!(timed[method], 1);
     }
 }
+
+#[tokio::test]
+async fn unsupported_health_watch_is_debug_but_other_failures_are_errors() {
+    use std::sync::{Arc, Mutex};
+    use tracing::{Event, Level, Subscriber};
+    use tracing_subscriber::{layer::Context, prelude::*};
+
+    struct Levels(Arc<Mutex<Vec<Level>>>);
+    impl<S: Subscriber> tracing_subscriber::Layer<S> for Levels {
+        fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+            if event.metadata().target() == "rpc_governance::middleware" {
+                self.0.lock().unwrap().push(*event.metadata().level());
+            }
+        }
+    }
+
+    let levels = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(Levels(levels.clone()));
+    let _guard = tracing::subscriber::set_default(subscriber);
+    for (path, code, level) in [
+        (
+            "/grpc.health.v1.Health/Watch",
+            tonic::Code::Unimplemented,
+            Level::DEBUG,
+        ),
+        (
+            "/example.Greeter/Watch",
+            tonic::Code::Unimplemented,
+            Level::ERROR,
+        ),
+        (
+            "/grpc.health.v1.Health/Watch",
+            tonic::Code::Internal,
+            Level::ERROR,
+        ),
+    ] {
+        let handler = service_fn(|_: Request<()>| async move {
+            Ok::<_, Infallible>(Status::new(code, "test status").into_http())
+        });
+        let response = GovernanceLayer::default()
+            .layer(handler)
+            .oneshot(Request::post(path).body(()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            response.headers()["grpc-status"].to_str().unwrap(),
+            (code as i32).to_string()
+        );
+        assert_eq!(std::mem::take(&mut *levels.lock().unwrap()), [level]);
+    }
+}

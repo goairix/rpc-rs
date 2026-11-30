@@ -51,6 +51,8 @@ cargo run --locked -p greeter-example --bin client -- ""
 
 服务端会为 `/example.v1.Greeter/SayHello` 输出两条完成事件。成功请求记为 DEBUG，状态为 `OK`。空名字返回 `INVALID_ARGUMENT`，按示例配置的业务错误记为 INFO，日志中的状态为 `InvalidArgument`。
 
+客户端首次建连时还会探测 `/grpc.health.v1.Health/Watch`。内置健康服务支持 `Check`，对可选的 `Watch` 返回 `UNIMPLEMENTED`。发现层收到这份响应即可确认连接可用，服务端默认将它记为 DEBUG。
+
 在服务端按 Ctrl-C 可立即看到最后一批指标。在标准输出中找到 `greeter_rpc_requests_total`，按上述方法名筛选后，两种状态应各计一次。`greeter_rpc_request_duration_seconds` 按方法记录耗时，单位为秒。静态目录和 etcd 模式共用这一套观测配置。
 
 ## 运行时选择发现后端

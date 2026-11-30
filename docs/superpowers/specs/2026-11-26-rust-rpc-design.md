@@ -169,8 +169,7 @@ AlreadyExists 等适当标准状态；本库不根据错误消息猜测错误类
 
 支持明确顺序的可组合服务层。默认行为包括 panic 恢复、日志、指标与标准错误保留；
 流式恢复、日志及指标覆盖流生命周期与最终 trailers，不能在返回响应头时就记为成功。
-普通成功日志用 debug，业务可配置的错误用 info，其余失败用 error；没有安装
-日志 subscriber 或 meter 时安全工作。
+普通成功日志用 debug，业务配置的错误用 info。可选的 Health/Watch 返回 UNIMPLEMENTED 时默认用 debug，指标保留其实际状态码。其余失败用 error。应用可单独接入日志 subscriber 或 meter。
 
 指标名称为 `<name>_rpc_requests_total` 和 `<name>_rpc_request_duration_seconds`，
 计数标签为 method/status，耗时标签为 method，耗时单位秒；支持外部 meter。

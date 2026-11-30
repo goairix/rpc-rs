@@ -125,6 +125,14 @@ impl Call {
                 duration_seconds = elapsed,
                 "rpc business error"
             ),
+            // Discovery probes this optional method to confirm the peer speaks gRPC.
+            // Its unsupported status still counts under the actual wire code above.
+            Code::Unimplemented if method == "/grpc.health.v1.Health/Watch" => tracing::debug!(
+                method,
+                status,
+                duration_seconds = elapsed,
+                "health watch unsupported"
+            ),
             _ => tracing::error!(
                 method,
                 status,

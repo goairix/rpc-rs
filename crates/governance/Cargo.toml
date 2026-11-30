@@ -19,3 +19,4 @@ tonic = "0.14"
 http-body-util = "0.1"
 opentelemetry_sdk = { version = "0.31", default-features = false, features = ["metrics", "testing"] }
 tokio = { version = "1", features = ["macros", "test-util", "rt"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
