@@ -240,7 +240,7 @@ cargo run --bin static_client
 
 ## 可观测性
 
-服务端通过 `tracing` 记录每次 RPC 的完成事件，通过 OpenTelemetry 统计请求数和耗时。两者都由应用接入。下面沿用静态 Greeter 示例，将日志和指标输出到终端，便于本地验证。同一套配置也适用于使用 etcd 的服务端。
+服务端通过 `tracing` 记录每次 RPC 的完成事件，通过 OpenTelemetry 统计请求数和耗时。两者都由应用接入。下面沿用静态 Greeter 示例，将日志和指标输出到终端，便于本地验证。同一套配置也适用于使用 etcd 的服务端。[运行仓库中的可观测性示例](examples/greeter/README.md#观察请求日志和指标)
 
 在应用的 `Cargo.toml` 的 `[dependencies]` 中添加以下依赖。
 

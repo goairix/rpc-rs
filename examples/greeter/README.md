@@ -34,6 +34,25 @@ cargo run --locked -p greeter-example --bin client -- Ada
 
 两个客户端都可以传入空字符串 `""` 验证服务端返回的标准状态码 `INVALID_ARGUMENT`。
 
+## 观察请求日志和指标
+
+在仓库根目录用两个终端运行示例。先启动 [Rust 服务端](rust/src/bin/server.rs)，开启 RPC 完成日志。
+
+```sh
+RUST_LOG=rpc_governance=debug cargo run --locked -p greeter-example --bin server
+```
+
+在第二个终端分别发送有效名字和空名字。
+
+```sh
+cargo run --locked -p greeter-example --bin client -- Ada
+cargo run --locked -p greeter-example --bin client -- ""
+```
+
+服务端会为 `/example.v1.Greeter/SayHello` 输出两条完成事件。成功请求记为 DEBUG，状态为 `OK`。空名字返回 `INVALID_ARGUMENT`，按示例配置的业务错误记为 INFO，日志中的状态为 `InvalidArgument`。
+
+在服务端按 Ctrl-C 可立即看到最后一批指标。在标准输出中找到 `greeter_rpc_requests_total`，按上述方法名筛选后，两种状态应各计一次。`greeter_rpc_request_duration_seconds` 按方法记录耗时，单位为秒。静态目录和 etcd 模式共用这一套观测配置。
+
 ## 运行时选择发现后端
 
 在仓库根目录编译一次 Rust 示例。
