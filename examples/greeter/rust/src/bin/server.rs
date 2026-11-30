@@ -2,12 +2,12 @@ use greeter_example::pb::{
     HelloReply, HelloRequest,
     greeter_server::{Greeter, GreeterServer},
 };
-use greeter_example::{SERVICES_FILE, etcd_config};
+use greeter_example::{etcd_config, static_directory};
 use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use rpc_rs::{
     governance::GovernanceLayer,
-    naming::{Registry, etcd::EtcdRegistry, static_registry::StaticRegistry},
+    naming::{Registry, etcd::EtcdRegistry},
     server::RpcServer,
 };
 use std::sync::Arc;
@@ -42,7 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:45051").await?;
     let registry: Arc<dyn Registry> = match etcd_config()? {
         Some(config) => Arc::new(EtcdRegistry::connect(config).await?),
-        None => Arc::new(StaticRegistry::from_file(SERVICES_FILE)?),
+        None => Arc::new(static_directory()?),
     };
     // Keep the provider alive through shutdown so the last completed calls are exported.
     let provider = SdkMeterProvider::builder()

@@ -1,9 +1,6 @@
 use greeter_example::pb::{HelloRequest, greeter_client::GreeterClient};
-use greeter_example::{SERVICES_FILE, etcd_config};
-use rpc_rs::{
-    discovery::Discovery,
-    naming::{Resolver, static_registry::StaticRegistry},
-};
+use greeter_example::{etcd_config, static_directory};
+use rpc_rs::{discovery::Discovery, naming::Resolver};
 use std::time::Duration;
 use tonic::Request;
 
@@ -31,7 +28,7 @@ async fn main() -> Result<(), Error> {
     let name = std::env::args().nth(1).unwrap_or_else(|| "Ada".into());
     let resolver: Box<dyn Resolver> = match etcd_config()? {
         Some(config) => Box::new(config),
-        None => Box::new(StaticRegistry::from_file(SERVICES_FILE)?),
+        None => Box::new(static_directory()?),
     };
     let mut discovery =
         Discovery::connect(resolver.as_ref(), "example.v1.Greeter", Default::default()).await?;

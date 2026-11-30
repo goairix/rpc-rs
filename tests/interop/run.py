@@ -196,7 +196,7 @@ def weighted(stack, server, client, env):
 def run(mode, go, rust, tmp):
     env = os.environ.copy()
     env.pop("ETCD_ENDPOINT", None)
-    env.pop("RPC_STATIC_FILE", None)
+    env.pop("RPC_STATIC_JSON", None)
     env.pop("RPC_LIMIT_ALL", None)
     env["RPC_NAMESPACE"] = "interop-" + uuid.uuid4().hex
     with ExitStack() as stack:
@@ -209,11 +209,9 @@ def run(mode, go, rust, tmp):
                 addr = address()
                 if mode == "static":
                     ip, port = addr.rsplit(":", 1)
-                    config = tmp / "services.json"
-                    config.write_text(json.dumps({"instances": [
+                    env["RPC_STATIC_JSON"] = json.dumps({"instances": [
                         {"service_name": "interop.Echo", "ip": ip, "port": int(port)}
-                    ]}))
-                    env["RPC_STATIC_FILE"] = str(config)
+                    ]})
                 proc = launch(peers, [server, "serve", addr, identity], env)
                 wait_for(proc, lambda: listening(addr))
                 by_name = mode == "all" or (mode == "static" and client == rust)

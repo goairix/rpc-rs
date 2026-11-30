@@ -60,7 +60,7 @@ let reply = client.say_hello(request).await?.into_inner();
 
 | 后端 | 服务端注册 | 客户端解析 | 实例变更 |
 | --- | --- | --- | --- |
-| 静态 JSON | `StaticRegistry` 校验服务名和通告地址 | `StaticRegistry` | 启动时加载，修改文件后需重新加载并创建发现对象 |
+| 静态 JSON | `StaticRegistry` 校验服务名和通告地址 | `StaticRegistry` | 构造时解析字符串，更新时传入新配置并创建发现对象 |
 | etcd | `EtcdRegistry` 注册并维护租约 | `EtcdConfig` | watch 跟踪实例、状态和权重变化 |
 | 自定义后端 | 实现 `naming::Registry` | 实现 `naming::Resolver` 和 `DiscoverySubscription` | 订阅按稳定实例 ID 发布完整快照 |
 
@@ -79,13 +79,14 @@ let reply = client.say_hello(request).await?.into_inner();
 }
 ```
 
-两端各自用 `StaticRegistry::from_file("services.json")?` 加载目录。客户端使用发现层创建生成客户端的传输句柄。
+服务端和客户端将配置内容作为字符串传给 `StaticRegistry::from_json`。客户端使用发现层创建生成客户端的传输句柄。
 
 ```rust
 use rpc_rs::discovery::{Discovery, DiscoveryOptions, LbPolicy};
 use rpc_rs::naming::static_registry::StaticRegistry;
 
-let directory = StaticRegistry::from_file("services.json")?;
+let json = std::env::var("GREETER_SERVICES_JSON")?; // 内容为上面的 JSON
+let directory = StaticRegistry::from_json(&json)?;
 let options = DiscoveryOptions { policy: LbPolicy::WeightedRoundRobin, ..Default::default() };
 let mut discovery = Discovery::connect(&directory, "example.v1.Greeter", options).await?;
 let client = GreeterClient::new(discovery.service());

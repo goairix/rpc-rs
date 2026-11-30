@@ -63,7 +63,13 @@ cargo run --locked -p greeter-example --bin client -- ""
 cargo build --locked -p greeter-example --bins
 ```
 
-默认使用静态目录。在两个终端分别运行 `./target/debug/server` 和 `./target/debug/client Ada`。要切换到 etcd，先停止示例服务，再在两个终端使用同一 etcd v3 地址运行原来的二进制文件。
+默认的[目录 JSON](services.json) 已编入示例程序。要使用自己的服务映射表，在两个终端分别设置环境变量，应用会将其内容直接传给 `StaticRegistry::from_json`。
+
+```sh
+export GREETER_SERVICES_JSON='{"instances":[{"service_name":"example.v1.Greeter","ip":"127.0.0.1","port":45051}]}'
+```
+
+在两个终端分别运行 `./target/debug/server` 和 `./target/debug/client Ada`。要切换到 etcd，先停止示例服务，再在两个终端使用同一 etcd v3 地址运行原来的二进制文件。
 
 ```sh
 # 终端 1

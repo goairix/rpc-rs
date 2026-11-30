@@ -1,4 +1,5 @@
 //! Test peer for exercising grpc-go and tonic over real sockets.
+use rpc_rs::naming::static_registry::StaticRegistry;
 use std::pin::Pin;
 use std::time::Duration;
 use tokio_stream::{Stream, StreamExt};
@@ -228,18 +229,25 @@ fn config() -> Result<rpc_rs::naming::etcd::EtcdConfig, Error> {
     })
 }
 
+/// Read the inline directory passed by the static interop harness, if selected.
+fn static_directory() -> Result<Option<StaticRegistry>, Error> {
+    match std::env::var("RPC_STATIC_JSON") {
+        Ok(json) => Ok(Some(StaticRegistry::from_json(&json)?)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Serve the same generated implementation with optional discovery registration.
 async fn serve(addr: &str, id: &str) -> Result<(), Error> {
     use rpc_rs::{
-        naming::{
-            RegistrationOptions, Registry, etcd::EtcdRegistry, static_registry::StaticRegistry,
-        },
+        naming::{RegistrationOptions, Registry, etcd::EtcdRegistry},
         server::RpcServer,
     };
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let registry: Option<std::sync::Arc<dyn Registry>> =
-        if let Some(path) = std::env::var_os("RPC_STATIC_FILE") {
-            Some(std::sync::Arc::new(StaticRegistry::from_file(path)?))
+        if let Some(directory) = static_directory()? {
+            Some(std::sync::Arc::new(directory))
         } else if std::env::var_os("ETCD_ENDPOINT").is_some() {
             Some(std::sync::Arc::new(EtcdRegistry::connect(config()?).await?))
         } else {
@@ -280,13 +288,10 @@ async fn discovered(mode: &str) -> Result<(), Error> {
         policy: LbPolicy::WeightedRoundRobin,
         ..Default::default()
     };
-    let static_file = std::env::var_os("RPC_STATIC_FILE");
-    let go_framework = static_file.is_none();
-    let mut discovery = match static_file {
-        Some(path) => {
-            let directory = rpc_rs::naming::static_registry::StaticRegistry::from_file(path)?;
-            Discovery::connect(&directory, "interop.Echo", options).await?
-        }
+    let directory = static_directory()?;
+    let go_framework = directory.is_none();
+    let mut discovery = match directory {
+        Some(directory) => Discovery::connect(&directory, "interop.Echo", options).await?,
         None => Discovery::connect(&config()?, "interop.Echo", options).await?,
     };
     tokio::time::timeout(Duration::from_secs(5), async {

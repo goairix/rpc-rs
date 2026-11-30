@@ -140,23 +140,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 ### 静态映射表示例
 
-沿用上面 `greeter-app` 的依赖、proto、`build.rs` 和 `src/lib.rs`，即可用静态目录运行同一个 RPC。下面的两个程序只读取本地文件，无需启动 etcd。
+沿用上面 `greeter-app` 的依赖、proto、`build.rs` 和 `src/lib.rs`，即可用静态目录运行同一个 RPC。服务端和客户端直接接收 JSON 字符串，无需启动 etcd。
 
 **1. 配置服务地址**
 
-在应用根目录创建 `services.json`。两端各读取一份相同的配置。`service_name` 对应 proto 的全限定服务名，同名服务可以有多条不同地址的记录。
+将下面的常量添加到应用的 `src/lib.rs`，供两个程序共用。实际项目中也可以将配置中心或环境变量返回的 `String` 通过 `StaticRegistry::from_json(&json)?` 传入。`service_name` 对应 proto 的全限定服务名，同名服务可以有多条不同地址的记录。
 
-```json
-{
+```rust
+pub const SERVICES_JSON: &str = r#"{
   "instances": [
     { "service_name": "example.v1.Greeter", "ip": "127.0.0.1", "port": 45052 }
   ]
-}
+}"#;
 ```
 
 **2. 服务端注册**
 
-将以下代码保存为 `src/bin/static_server.rs`。启动时，`RpcServer` 用服务名和通告地址向 `StaticRegistry` 注册。静态目录会校验文件中是否已有这条记录，匹配后才开始提供服务。文件由部署方维护，启动和停机都不会改写它。
+将以下代码保存为 `src/bin/static_server.rs`。启动时，`RpcServer` 用服务名和通告地址向 `StaticRegistry` 注册。静态目录会校验传入的配置中是否已有这条记录，匹配后才开始提供服务。
 
 ```rust
 use greeter_app::pb::{greeter_server::{Greeter, GreeterServer}, HelloReply, HelloRequest};
@@ -180,7 +180,7 @@ impl Greeter for Greetings {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let directory = Arc::new(StaticRegistry::from_file("services.json")?);
+    let directory = Arc::new(StaticRegistry::from_json(greeter_app::SERVICES_JSON)?);
     let listener = TcpListener::bind("127.0.0.1:45052").await?;
     let server = RpcServer::default()
         .add_service(GreeterServer::new(Greetings), Default::default())
@@ -190,7 +190,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 }
 ```
 
-这里直接通告监听地址。跨机器部署时，文件的 `ip` 和 `port` 应填写客户端可达的地址。若服务监听 `0.0.0.0`，请在 `add_service` 的第二个参数中将 `RegistrationOptions::address` 设为与文件匹配的通告地址。
+这里直接通告监听地址。跨机器部署时，配置中的 `ip` 和 `port` 应填写客户端可达的地址。若服务监听 `0.0.0.0`，请在 `add_service` 的第二个参数中将 `RegistrationOptions::address` 设为与配置匹配的通告地址。
 
 **3. 客户端发现并调用**
 
@@ -205,7 +205,7 @@ use tonic::Request;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let directory = StaticRegistry::from_file("services.json")?;
+    let directory = StaticRegistry::from_json(greeter_app::SERVICES_JSON)?;
     let mut discovery =
         Discovery::connect(&directory, "example.v1.Greeter", Default::default()).await?;
     let mut client = GreeterClient::new(discovery.service());
@@ -265,7 +265,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .with_env_filter(EnvFilter::from_default_env())
         .try_init()?;
 
-    let directory = Arc::new(StaticRegistry::from_file("services.json")?);
+    let directory = Arc::new(StaticRegistry::from_json(greeter_app::SERVICES_JSON)?);
     let listener = TcpListener::bind("127.0.0.1:45052").await?;
     let provider = SdkMeterProvider::builder()
         .with_periodic_exporter(opentelemetry_stdout::MetricExporter::default())
