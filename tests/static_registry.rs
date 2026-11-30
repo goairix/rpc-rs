@@ -11,7 +11,7 @@ const DIRECTORY: &str = r#"{"instances":[
 
 #[tokio::test]
 async fn membership_and_registration_are_scoped_by_name_and_address() {
-    let registry = StaticRegistry::from_reader(DIRECTORY.as_bytes()).unwrap();
+    let registry = StaticRegistry::from_json(DIRECTORY).unwrap();
     let mut echo = registry.subscribe("echo", Duration::ZERO).await.unwrap();
     let updates = echo.snapshots();
     {
@@ -42,7 +42,8 @@ async fn membership_and_registration_are_scoped_by_name_and_address() {
 }
 
 #[test]
-fn rejects_bad_files_before_exposing_a_partial_directory() {
+fn rejects_bad_json_before_exposing_a_partial_directory() {
+    assert!(StaticRegistry::from_json("{").is_err());
     let entry = r#"{"service_name":"echo","ip":"127.0.0.1","port":5051}"#;
     for entries in [
         format!("{entry},{entry}"),
@@ -54,10 +55,7 @@ fn rejects_bad_files_before_exposing_a_partial_directory() {
         entry.replace("5051", "5051,\"weight\":0"),
     ] {
         let input = format!(r#"{{"instances":[{entries}]}}"#);
-        assert!(
-            StaticRegistry::from_reader(input.as_bytes()).is_err(),
-            "{input}"
-        );
+        assert!(StaticRegistry::from_json(&input).is_err(), "{input}");
     }
 }
 
@@ -89,15 +87,15 @@ async fn concurrent_resolvers_keep_their_own_service_directory() {
         })
         .await
         .unwrap();
-    let directory = StaticRegistry::from_reader(DIRECTORY.as_bytes()).unwrap();
-    let (mut from_file, mut from_etcd) = tokio::try_join!(
+    let directory = StaticRegistry::from_json(DIRECTORY).unwrap();
+    let (mut from_static, mut from_etcd) = tokio::try_join!(
         directory.subscribe("billing", Duration::from_secs(60)),
         config.subscribe("billing", Duration::from_secs(60)),
     )
     .unwrap();
 
     for (subscription, expected) in [
-        (&from_file, "127.0.0.1:5051"),
+        (&from_static, "127.0.0.1:5051"),
         (&from_etcd, "127.0.0.1:6060"),
     ] {
         let updates = subscription.snapshots();
@@ -109,6 +107,6 @@ async fn concurrent_resolvers_keep_their_own_service_directory() {
     from_etcd.close().await;
     registry.close().await.unwrap();
     // Releasing the dynamic backend must leave the other subscription usable.
-    from_file.refresh().await.unwrap();
-    from_file.close().await;
+    from_static.refresh().await.unwrap();
+    from_static.close().await;
 }

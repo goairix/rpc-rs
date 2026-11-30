@@ -36,13 +36,19 @@ struct Instance {
 }
 
 /// A directory loaded once at startup. Configuration owns every registration.
-/// Share a directory with `Arc` or load the same file independently in each process.
+/// Share a directory with `Arc` or parse the same configuration independently in each process.
 pub struct StaticRegistry {
     /// Group by discovery name, then by canonical socket address (the stable instance ID).
     services: BTreeMap<String, BTreeMap<String, ServiceMetadata>>,
 }
 
 impl StaticRegistry {
+    /// Parse application-supplied JSON and validate every endpoint before returning.
+    /// The directory owns the parsed records, so the caller can drop the input string.
+    pub fn from_json(json: &str) -> io::Result<Self> {
+        Self::from_config(serde_json::from_str(json)?)
+    }
+
     /// Load and validate the entire JSON file before making any service visible.
     pub fn from_file(path: impl AsRef<Path>) -> io::Result<Self> {
         Self::from_reader(BufReader::new(File::open(path)?))
@@ -50,7 +56,11 @@ impl StaticRegistry {
 
     /// Read JSON from an existing configuration source. Reject invalid or duplicate endpoints.
     pub fn from_reader(reader: impl Read) -> io::Result<Self> {
-        let config: Config = serde_json::from_reader(reader)?;
+        Self::from_config(serde_json::from_reader(reader)?)
+    }
+
+    /// Build the immutable directory using the same validation for every input source.
+    fn from_config(config: Config) -> io::Result<Self> {
         let mut services = BTreeMap::<String, BTreeMap<String, ServiceMetadata>>::new();
         for instance in config.instances {
             let name = instance.service_name;
