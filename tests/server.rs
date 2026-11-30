@@ -361,7 +361,7 @@ async fn both_transports_expire_an_open_bidi_stream_after_headers() {
         r#"{{"instances":[{{"service_name":"echo","ip":"127.0.0.1","port":{}}}]}}"#,
         addr.port()
     );
-    let directory = StaticRegistry::from_reader(json.as_bytes()).unwrap();
+    let directory = StaticRegistry::from_json(&json).unwrap();
     let mut discovery = Discovery::connect(&directory, "echo", Default::default())
         .await
         .unwrap();
