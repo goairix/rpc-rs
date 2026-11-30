@@ -122,7 +122,7 @@ result?;
 | Unary 限流 | `with_descriptor(...)` 配合 `with_limiter(TokenBucket::new(rate, burst))`，按每秒补充量和突发容量限制请求，超限返回 `RESOURCE_EXHAUSTED`。 |
 | 重试与熔断 | 用 `UnaryPolicy::call` 包装幂等 unary 方法，按需配置 `RetryPolicy` 和 `CircuitBreaker`。所有尝试共享原截止时间。流式方法直接使用生成客户端。 |
 | TLS 与 keepalive | 服务端通过 `with_transport` 传入配置好的 `tonic::transport::Server`，发现客户端通过 `DiscoveryOptions` 配置 TLS、HTTP/2 keepalive 和连接超时。 |
-| 日志与指标 | 服务端通过 `with_governance` 接入 `GovernanceLayer`，应用负责初始化 tracing subscriber、OpenTelemetry meter 和 exporter。 |
+| 日志与指标 | 服务端通过 `with_governance` 接入 `GovernanceLayer`，应用负责初始化 tracing subscriber、OpenTelemetry meter 和 exporter。[完整配置与验证示例](../README.md#可观测性) |
 
 ## 开发验证
 

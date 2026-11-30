@@ -2,7 +2,7 @@
 
 rpc-rs 为基于 tonic 的 Rust gRPC 服务提供注册、发现和负载均衡。服务端挂载从业务 proto 生成的服务，客户端用同一套强类型接口调用实例。部署时可以使用静态服务目录，也可以用 etcd 跟踪实例的上线和下线。支持 unary 和三种流式 RPC，错误使用标准 gRPC 状态码。
 
-[快速开始](#快速开始) · [集成到项目](#集成到项目) · [注册服务](#注册服务) · [发现并调用服务](#发现并调用服务) · [静态映射表示例](#静态映射表示例) · [接入指南](docs/integration.md) · [示例](examples/greeter/README.md) · [参与贡献](#参与贡献)
+[快速开始](#快速开始) · [集成到项目](#集成到项目) · [注册服务](#注册服务) · [发现并调用服务](#发现并调用服务) · [静态映射表示例](#静态映射表示例) · [可观测性](#可观测性) · [接入指南](docs/integration.md) · [示例](examples/greeter/README.md) · [参与贡献](#参与贡献)
 
 ## 特性
 
@@ -237,6 +237,75 @@ cargo run --bin static_client
 ```
 
 客户端应输出 `Hello, Ada!`。在第一个终端按 Ctrl-C 可优雅停机。
+
+## 可观测性
+
+服务端通过 `tracing` 记录每次 RPC 的完成事件，通过 OpenTelemetry 统计请求数和耗时。两者都由应用接入。下面沿用静态 Greeter 示例，将日志和指标输出到终端，便于本地验证。同一套配置也适用于使用 etcd 的服务端。
+
+在应用的 `Cargo.toml` 的 `[dependencies]` 中添加以下依赖。
+
+```toml
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+opentelemetry = { version = "0.31", default-features = false, features = ["metrics"] }
+opentelemetry_sdk = { version = "0.31", default-features = false, features = ["metrics"] }
+opentelemetry-stdout = { version = "0.31", default-features = false, features = ["metrics"] }
+```
+
+在上面的 `src/bin/static_server.rs` 中补充以下导入，并替换 `main`。应用若已初始化 tracing subscriber，沿用现有 subscriber 和日志过滤配置即可。已有指标导出器的应用可直接把自己的 `Meter` 传给 `with_meter`。
+
+```rust
+use opentelemetry::metrics::MeterProvider;
+use opentelemetry_sdk::metrics::SdkMeterProvider;
+use rpc_rs::governance::GovernanceLayer;
+use tracing_subscriber::EnvFilter;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::from_default_env())
+        .try_init()?;
+
+    let directory = Arc::new(StaticRegistry::from_file("services.json")?);
+    let listener = TcpListener::bind("127.0.0.1:45052").await?;
+    let provider = SdkMeterProvider::builder()
+        .with_periodic_exporter(opentelemetry_stdout::MetricExporter::default())
+        .build();
+    let governance = GovernanceLayer::default()
+        .with_meter(&provider.meter("greeter-app"), "greeter")
+        .with_business_codes(vec![tonic::Code::InvalidArgument]);
+
+    let server = RpcServer::default()
+        .with_governance(governance)
+        .add_service(GreeterServer::new(Greetings), Default::default())
+        .start(listener, Some(directory));
+
+    let result = server.until(async { let _ = tokio::signal::ctrl_c().await; }).await;
+    // 等在途 RPC 结束后，再导出最后一批指标并关闭 provider。
+    provider.shutdown()?;
+    result
+}
+```
+
+**验证一次调用**。在应用根目录的两个终端中分别运行以下命令。
+
+```sh
+# 终端 1
+RUST_LOG=rpc_governance=debug cargo run --bin static_server
+
+# 终端 2
+cargo run --bin static_client
+```
+
+客户端输出 `Hello, Ada!` 后，服务端应出现一条 `rpc request completed` 日志，字段包括 `method="/example.v1.Greeter/SayHello"`、`status="OK"` 和 `duration_seconds`。成功调用记为 DEBUG，`with_business_codes` 中的错误记为 INFO，其余失败记为 ERROR。这个配置只调整日志级别，客户端仍会收到原始 gRPC 状态码。
+
+等待周期导出，或在服务端按 Ctrl-C 触发最后一次导出。在终端输出中查找以下指标，并按业务方法区分健康检查等其他流量。
+
+| 指标 | 属性 | 含义 |
+| --- | --- | --- |
+| `greeter_rpc_requests_total` | `method`、`status` | 每次 RPC 结束时计数加一。 |
+| `greeter_rpc_request_duration_seconds` | `method` | 每次 RPC 的耗时直方图，单位为秒。流式 RPC 在结束时记录一次。 |
+
+`greeter` 是传给 `with_meter` 的指标名前缀。生产环境可以在应用侧为 provider 配置 OTLP 指标导出器，将同一组指标发送到 OpenTelemetry Collector。
 
 ## 参与贡献
 
